@@ -44,6 +44,10 @@ class CoarsePointMatchingOneRef(nn.Module):
         self.transformers = nn.ModuleList(self.transformers)
         self.sigmoid = nn.Sigmoid()
 
+        if self.cfg.get("completion_weight", 0.0) > 0:   # complete-shape auxiliary head (model/completion_aux.py); training only, unused at inference
+            from core.unopose.model.completion_aux import CompletionHead
+            self.completion_head = CompletionHead(cfg.hidden_dim)
+
     def forward(self, p1, f1, geo1, p2, f2, geo2, radius, end_points):
         B, n1 = f1.size(0), f1.size(1)
         n2 = f2.size(1)
@@ -94,6 +98,10 @@ class CoarsePointMatchingOneRef(nn.Module):
                 dis_thres=self.cfg.loss_dis_thres,
                 loss_str="coarse_hard",
             )
+            if self.cfg.get("completion_weight", 0.0) > 0:   # complete-shape auxiliary loss on the last-block features; 0 = original
+                from core.unopose.model.completion_aux import completion_loss
+                end_points = completion_loss(self.completion_head, end_points, p1, f1[:, 1:], p2, f2[:, 1:], radius,
+                                             weight=float(self.cfg.completion_weight), sides=self.cfg.get("completion_sides", "both"))
             if self.cfg.get("softloss_weight", 0.0) > 0:
                 end_points = compute_soft_loss(end_points, atten_list, p1, p2, gt_R, gt_t, loss_str="coarse_soft")
         else:

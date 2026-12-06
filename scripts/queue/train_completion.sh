@@ -12,8 +12,8 @@
 #   retrain   from scratch with the R0 retrain recipe (scripts/queue/retrain_arm_tar.sh R0: lr 1e-4, 1000-step warm-up, cosine, 188341 steps),
 #             the control is output/retrain/R0/eval_ckpts/model_final.pth; output: output/completion/retrain_lam<LAM>/
 #   LAM=10  SIDES=both|ref  ITERS  CKPT_EVERY  NW=4 (loader workers per GPU)  PER_GPU=4  RESUME=1  RESERVE_GB=20  AUTO_RESUME=10 (retrain)
-#   RESUME_MIN_MB=16000 (retrain): host RAM needed before an auto-resume; set it to the run's own need + the 16 GB headroom, or a memory
-#             guard that stopped the run sees it restart at once and stops it again
+#   RESUME_MIN_MB=16000 RESUME_STABLE_MIN=1 (retrain): an auto-resume starts 15 s after the stop as soon as the host has RESUME_MIN_MB
+#             available and the GPUs are free (RESUME_STABLE_MIN > 1: that many consecutive passing checks one minute apart)
 #   KEEP_EVERY=30000 (retrain): the checkpointer keeps only the last 2 checkpoints (~0.6 GB each), so every KEEP_EVERY steps one is hard-linked
 #             into <out>/eval_ckpts/ (kept for the mid-training evaluations; a hard link costs no extra space while the original exists)
 #   POSELOSS_PROBE=1 with ITERS=20: logs the gradient norm of every loss term wrt the coarse parameters (to set lambda)
@@ -92,6 +92,12 @@ while :; do
   [[ "$MODE" == retrain ]] || break
   (( STATUS == 0 || TRY >= ${AUTO_RESUME:-10} )) && break
   TRY=$((TRY + 1)); RESUME=1
-  echo "$(date '+%F %T') auto-resume $TRY for completion $TAG: waiting for the same GPUs ($GPUS) to be free and 16 GB RAM" | tee -a $DONE
-  until free_ok; do sleep 60; done
+  echo "$(date '+%F %T') auto-resume $TRY for completion $TAG: resuming as soon as the same GPUs ($GPUS) are free and ${RESUME_MIN_MB:-16000} MB RAM is available" | tee -a $DONE
+  sleep 15   # let the stopped processes release their GPU memory
+  OK=0
+  while :; do   # resume at the first check that passes (RESUME_STABLE_MIN=n: n consecutive passing checks one minute apart)
+    if free_ok; then OK=$((OK + 1)); else OK=0; fi
+    (( OK >= ${RESUME_STABLE_MIN:-1} )) && break
+    sleep 60
+  done
 done
